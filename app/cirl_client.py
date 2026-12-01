@@ -28,6 +28,10 @@ MOCK_ACCOUNTS = {
     "1921008102222": {"mobile_no": "9876545820", "email_id": "priya.sharma@example.com"},  # Priya, no policies
     "1921008103333": {"mobile_no": "9740800311", "email_id": "gurdeep.singh@example.com"},  # Gurdeep
     "1921008104444": {"mobile_no": "9886909987", "email_id": "vishwa.kiran@example.com"},  # Vishwa Kiran
+    "1921008105555": {"mobile_no": "9825290848", "email_id": "nirav.patel@example.com"},  # Nirav
+    "1921008106666": {"mobile_no": "9653196151", "email_id": "vinay.kumar@example.com"},  # Vinay
+    "1921008107777": {"mobile_no": "9902344892", "email_id": "ibrahim.khaleel@example.com"},  # Ibrahim Khaleel
+    "1921008108888": {"mobile_no": "8822441744", "email_id": "praneet.gogoi@example.com"},  # Praneet Gogoi
 }
 
 # getListOfPolicy sample data.
@@ -102,6 +106,77 @@ MOCK_POLICIES = {
             POLICY_STATUS: "In Process",
             SUM_ASSURED: "",
             NEXT_PREMIUM_DUE_DATE: "",
+        },
+    ],
+    "1921008105555": [
+        {
+            POLICY_NO: "29384756",
+            POLICY_NAME: "LIC's New Jeevan Anand",
+            INSURER_NAME: "Life Insurance Corporation of India",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "1000000",
+            NEXT_PREMIUM_DUE_DATE: "10-01-2027",
+        },
+    ],
+    "1921008106666": [
+        {
+            POLICY_NO: "8456123790",
+            POLICY_NAME: "Tata AIA Sampoorna Raksha Supreme",
+            INSURER_NAME: "Tata AIA Life Insurance Company Limited",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "5000000",
+            NEXT_PREMIUM_DUE_DATE: "18-04-2027",
+        },
+        {
+            POLICY_NO: "3197045268",
+            POLICY_NAME: "Bajaj Allianz Life Goal Assure",
+            INSURER_NAME: "Bajaj Allianz Life Insurance Company Limited",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "1200000",
+            NEXT_PREMIUM_DUE_DATE: "25-12-2026",
+        },
+        {
+            POLICY_NO: "51827364",
+            POLICY_NAME: "LIC's Jeevan Labh",
+            INSURER_NAME: "Life Insurance Corporation of India",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "800000",
+            NEXT_PREMIUM_DUE_DATE: "02-03-2027",
+        },
+    ],
+    "1921008107777": [
+        {
+            POLICY_NO: "6203948175",
+            POLICY_NAME: "HDFC Life Click 2 Protect Super",
+            INSURER_NAME: "HDFC Life Insurance Company Limited",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "10000000",
+            NEXT_PREMIUM_DUE_DATE: "14-02-2027",
+        },
+        {
+            POLICY_NO: "4718263950",
+            POLICY_NAME: "",
+            INSURER_NAME: "Kotak Mahindra Life Insurance Company Limited",
+            "policy_type": "Life",
+            POLICY_STATUS: "In Process",
+            SUM_ASSURED: "",
+            NEXT_PREMIUM_DUE_DATE: "",
+        },
+    ],
+    "1921008108888": [
+        {
+            POLICY_NO: "9031574826",
+            POLICY_NAME: "Aditya Birla Sun Life DigiShield Plan",
+            INSURER_NAME: "Aditya Birla Sun Life Insurance Company Limited",
+            "policy_type": "Life",
+            POLICY_STATUS: "Demat",
+            SUM_ASSURED: "2500000",
+            NEXT_PREMIUM_DUE_DATE: "30-06-2027",
         },
     ],
 }

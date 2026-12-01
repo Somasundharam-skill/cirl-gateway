@@ -60,6 +60,12 @@ python -m pytest
 |---|---|---|---|
 | `+917373345820` | `1921008101111` | Ramesh | two policies: one Demat, one In Process |
 | `+919876545820` | `1921008102222` | Priya | no policies |
+| `+919740800311` | `1921008103333` | Gurdeep | two policies, both Demat |
+| `+919886909987` | `1921008104444` | Vishwa Kiran | two policies: one Demat, one In Process |
+| `+919825290848` | `1921008105555` | Nirav | one policy, Demat |
+| `+919653196151` | `1921008106666` | Vinay | three policies, all Demat |
+| `+919902344892` | `1921008107777` | Ibrahim Khaleel | two policies: one Demat, one In Process |
+| `+918822441744` | `1921008108888` | Praneet Gogoi | one policy, Demat |
 
 ## Endpoints
 
