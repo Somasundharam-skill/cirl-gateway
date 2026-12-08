@@ -316,11 +316,11 @@ def test_old_flags_and_tools_are_gone(client):
 
 PHONE = {"X-Sa-Channel": "phone"}
 PHONE_OTP_SENT_RAMESH = (
-    "For your security, I've sent a 6-digit code by SMS to your registered mobile number ending in 2 0. "
+    "For your security, I've sent a six digit code by SMS to your registered mobile number ending in 2 0. "
     "Please type it on your keypad."
 )
 PHONE_RAMESH_POLICIES = (
-    "Here are the policies in your eIA. "
+    "Here are the policies in your electronic insurance account. "
     "Your LIC Jeevan Anand policy ending in 1 4 7 8 has a sum assured of five lakh rupees, "
     "with the next premium due on 15th January 2027. "
     "Your policy ending in 7 6 5 4 is in process."
@@ -336,12 +336,16 @@ PHONE_OTP_LOCKED = "There have been too many incorrect attempts. Please try agai
 _PHONE_NUMBER = re.compile(r"\+?\d(?:[\s-]?\d){9,}")
 # An email address, written or spelled out for a voice.
 _EMAIL = re.compile(r"@|\b\w+\.(?:com|co|in|org)\b|\bdot (?:com|co|in|org)\b", re.IGNORECASE)
+# A digit joined to a word by a hyphen, either way round: "6-digit", "24-hour", "OTP-6".
+_DIGIT_WORD_HYPHEN = re.compile(r"\d-[A-Za-z]|[A-Za-z]-\d")
 
 
 def assert_spoken(text):
     """Nothing a voice would stumble on or must not read out: masks, markdown, line breaks,
-    phone numbers or email addresses."""
+    digit-word hyphens, abbreviations it could misread, phone numbers or email addresses."""
     assert not re.search(r"XX|\*|\n|Rs\b|Policy No", text), text
+    assert not _DIGIT_WORD_HYPHEN.search(text), f"digit-word hyphen in: {text}"
+    assert not re.search(r"\beIA\b", text), f"eIA in: {text}"
     assert not _PHONE_NUMBER.search(text), f"phone number in: {text}"
     assert not _EMAIL.search(text), f"email address in: {text}"
 
@@ -365,9 +369,13 @@ def assert_phone_error(result, payload, code, status, message):
         "Write to cirthelpdesk@cirl.co.in.",
         "Write to cirthelpdesk at cirl dot co dot in.",
         "Visit cirl.co.in.",
+        "I've sent a 6-digit code.",
+        "Try again after a 24-hour wait.",
+        "Quote reference OTP-6.",
+        "Here are the policies in your eIA.",
     ],
 )
-def test_assert_spoken_catches_contact_details(text):
+def test_assert_spoken_catches_unspeakable_text(text):
     with pytest.raises(AssertionError):
         assert_spoken(text)
 
@@ -408,7 +416,7 @@ def test_phone_errors(client, fake_clock):
         *list_policies(client, phone=UNKNOWN_PHONE, **PHONE),
         "GW-040",
         "not_registered",
-        "We couldn't find an eIA linked to this phone number. " + PHONE_HELP_DESK,
+        "We couldn't find an electronic insurance account linked to this phone number. " + PHONE_HELP_DESK,
     )
     assert_phone_error(
         *verify(client, "123456", **PHONE),
@@ -449,7 +457,7 @@ def test_phone_empty_list(client):
     assert_phone_ok(
         *verify(client, "123456", phone=PRIYA_PHONE, **PHONE),
         "no_policies",
-        "You don't have any policies in your eIA yet.",
+        "You don't have any policies in your electronic insurance account yet.",
     )
 
 
@@ -478,10 +486,10 @@ def test_phone_policy_formatting(client, monkeypatch):
     list_policies(client, **PHONE)
     _, payload = verify(client, "123456", **PHONE)
     assert payload["message_for_customer"] == (
-        "Here are the policies in your eIA. "
+        "Here are the policies in your electronic insurance account. "
         "Your Star Health and Allied policy ending in P 1 has a sum assured of one crore twenty five lakh rupees. "
         "Your Term Plan policy ending in 0 0 4 2 has its next premium due on 1st February 2027. "
-        "Your Plain policy ending in P 3 is in your eIA. "
+        "Your Plain policy ending in P 3 is in your electronic insurance account. "
         "Your Odd Date policy ending in P 4 has a sum assured of one hundred one rupees, "
         "with the next premium due on 2027 03 22."
     )

@@ -56,14 +56,17 @@ CUSTOMER_POLICIES_HEADER = "Here are the policies in your eIA:"
 CUSTOMER_UNAVAILABLE = "Sorry, this service is temporarily unavailable. Please try again later."
 
 # Spoken versions for X-Sa-Channel "phone": read aloud by a voice agent, so no
-# masked characters, symbols, phone numbers or email addresses.
+# masked characters, symbols, hyphenated numbers, phone numbers, email addresses
+# or abbreviations a voice could misread (eIA is said as "electronic insurance account").
 PHONE_HELP_DESK = (
     "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. "
     "You can find the contact details on the CIRL website."
 )
-PHONE_NOT_REGISTERED = "We couldn't find an eIA linked to this phone number. " + PHONE_HELP_DESK
+PHONE_NOT_REGISTERED = (
+    "We couldn't find an electronic insurance account linked to this phone number. " + PHONE_HELP_DESK
+)
 PHONE_OTP_SENT = (
-    "For your security, I've sent a 6-digit code by SMS to your registered mobile number{ending}. "
+    "For your security, I've sent a six digit code by SMS to your registered mobile number{ending}. "
     "Please type it on your keypad."
 )
 PHONE_OTP_WRONG = "That code is incorrect. Please type it again on your keypad."
@@ -73,8 +76,8 @@ PHONE_OTP_LOCKED = (
 )
 PHONE_OTP_LIMIT = "You've reached the limit for verification codes. Please try again later."
 PHONE_NO_OTP = "Please ask me for your policies first, and I'll send you a code."
-PHONE_NO_POLICIES = "You don't have any policies in your eIA yet."
-PHONE_POLICIES_HEADER = "Here are the policies in your eIA."
+PHONE_NO_POLICIES = "You don't have any policies in your electronic insurance account yet."
+PHONE_POLICIES_HEADER = "Here are the policies in your electronic insurance account."
 PHONE_UNAVAILABLE = "Sorry, this service isn't available right now. " + PHONE_HELP_DESK
 
 AGENT_SEND_AS_IS = "Send message_for_customer to the customer exactly as given."
@@ -374,7 +377,7 @@ def _speak_policy(policy: dict) -> str:
         return f"{subject} has a sum assured of {sum_assured}."
     if due:
         return f"{subject} has its next premium due on {due}."
-    return f"{subject} is in your eIA."
+    return f"{subject} is in your electronic insurance account."
 
 
 def _policies_result(ctx: ToolContext, session: Session) -> dict:

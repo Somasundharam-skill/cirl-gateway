@@ -91,7 +91,8 @@ Headers read on every `tools/call`: `X-Sa-Conversation-Id` (required, the sessio
 (identifies the employee) and `X-Sa-Channel`.
 
 When `X-Sa-Channel` is `phone` (any case), `message_for_customer` is natural spoken text for a voice agent: no
-masked characters, symbols, phone numbers or email addresses. Messages that send the caller to the help desk (not
+masked characters, symbols, digit-word hyphens ("six digit code", not "6-digit code"), phone numbers or email
+addresses, and "eIA" is said as "electronic insurance account". Messages that send the caller to the help desk (not
 registered, unavailable, and after the text of the locked message) say "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. You can find the
 contact details on the CIRL website." The OTP message names only the last 2 digits of the registered
 mobile ("ending in 2 0") and asks the caller to type the code on their keypad. Each policy is one sentence
