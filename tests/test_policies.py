@@ -1,9 +1,10 @@
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cirl_client
+from app import cirl_client, tools
 from app.config import load_settings
 from tests.conftest import (
     API_KEY,
@@ -309,6 +310,215 @@ def test_old_flags_and_tools_are_gone(client):
     for name in ("journey_turn", "start_journey", "send_email_otp", "create_password_link", "start_kyc"):
         assert rpc(client, "tools/call", {"name": name, "arguments": {}}).json()["error"]["code"] == -32602
     assert client.get("/set-password?t=x").status_code == 404
+
+
+# --- phone channel -----------------------------------------------------------------------------------
+
+PHONE = {"X-Sa-Channel": "phone"}
+PHONE_OTP_SENT_RAMESH = (
+    "For your security, I've sent a 6-digit code by SMS to your registered mobile number ending in 2 0. "
+    "Please type it on your keypad."
+)
+PHONE_RAMESH_POLICIES = (
+    "Here are the policies in your eIA. "
+    "Your LIC Jeevan Anand policy ending in 1 4 7 8 has a sum assured of five lakh rupees, "
+    "with the next premium due on 15th January 2027. "
+    "Your policy ending in 7 6 5 4 is in process."
+)
+PHONE_OTP_WRONG = "That code is incorrect. Please type it again on your keypad."
+PHONE_HELP_DESK = (
+    "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. "
+    "You can find the contact details on the CIRL website."
+)
+PHONE_OTP_LOCKED = "There have been too many incorrect attempts. Please try again after 24 hours. " + PHONE_HELP_DESK
+
+# A phone number: 10 or more digits, with at most one space or hyphen between them.
+_PHONE_NUMBER = re.compile(r"\+?\d(?:[\s-]?\d){9,}")
+# An email address, written or spelled out for a voice.
+_EMAIL = re.compile(r"@|\b\w+\.(?:com|co|in|org)\b|\bdot (?:com|co|in|org)\b", re.IGNORECASE)
+
+
+def assert_spoken(text):
+    """Nothing a voice would stumble on or must not read out: masks, markdown, line breaks,
+    phone numbers or email addresses."""
+    assert not re.search(r"XX|\*|\n|Rs\b|Policy No", text), text
+    assert not _PHONE_NUMBER.search(text), f"phone number in: {text}"
+    assert not _EMAIL.search(text), f"email address in: {text}"
+
+
+def assert_phone_ok(result, payload, status, message):
+    assert_ok(result, payload, status, message)
+    assert_spoken(payload["message_for_customer"])
+
+
+def assert_phone_error(result, payload, code, status, message):
+    assert_error(result, payload, code, status, message)
+    assert_spoken(payload["message_for_customer"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Call us on 1800 123 4567.",
+        "Call +91 98765 43210.",
+        "Call 022-61289999.",
+        "Write to cirthelpdesk@cirl.co.in.",
+        "Write to cirthelpdesk at cirl dot co dot in.",
+        "Visit cirl.co.in.",
+    ],
+)
+def test_assert_spoken_catches_contact_details(text):
+    with pytest.raises(AssertionError):
+        assert_spoken(text)
+
+
+def test_phone_help_desk_text_has_no_contact_details():
+    assert tools.PHONE_HELP_DESK == PHONE_HELP_DESK
+    for name in dir(tools):
+        if name.startswith("PHONE_"):
+            assert_spoken(getattr(tools, name).format(ending=" ending in 2 0"))
+
+
+def test_phone_otp_sent_and_policies(client):
+    result, payload = list_policies(client, **PHONE)
+    assert_phone_ok(result, payload, "otp_sent", PHONE_OTP_SENT_RAMESH)
+    assert "email" not in payload["message_for_customer"]
+    # Asking again while the code is valid gives the same spoken text.
+    assert_phone_ok(*list_policies(client, **PHONE), "otp_sent", PHONE_OTP_SENT_RAMESH)
+
+    result, payload = verify(client, "123456", **PHONE)
+    assert_phone_ok(result, payload, "policies", PHONE_RAMESH_POLICIES)
+    assert_phone_ok(*list_policies(client, **PHONE), "policies", PHONE_RAMESH_POLICIES)
+
+
+@pytest.mark.parametrize("channel", ["phone", "Phone", " PHONE "])
+def test_phone_channel_is_case_insensitive(client, channel):
+    assert_phone_ok(*list_policies(client, **{"X-Sa-Channel": channel}), "otp_sent", PHONE_OTP_SENT_RAMESH)
+
+
+@pytest.mark.parametrize("channel", ["whatsapp", "web", ""])
+def test_other_channels_keep_text(client, channel):
+    extra = {"X-Sa-Channel": channel}
+    assert_ok(*list_policies(client, **extra), "otp_sent", OTP_SENT_RAMESH)
+    assert_ok(*verify(client, "123456", **extra), "policies", RAMESH_POLICIES)
+
+
+def test_phone_errors(client, fake_clock):
+    assert_phone_error(
+        *list_policies(client, phone=UNKNOWN_PHONE, **PHONE),
+        "GW-040",
+        "not_registered",
+        "We couldn't find an eIA linked to this phone number. " + PHONE_HELP_DESK,
+    )
+    assert_phone_error(
+        *verify(client, "123456", **PHONE),
+        "GW-006",
+        "no_otp",
+        "Please ask me for your policies first, and I'll send you a code.",
+    )
+    list_policies(client, **PHONE)
+    assert_phone_error(*verify(client, "12", **PHONE), "GW-004", "otp_incorrect", PHONE_OTP_WRONG)
+    fake_clock.advance(301)
+    assert_phone_error(
+        *verify(client, "123456", **PHONE),
+        "E-303",
+        "otp_expired",
+        "That code has expired. Ask me for your policies again and I'll send a new one.",
+    )
+    list_policies(client, **PHONE)
+    assert_phone_error(*verify(client, "000000", **PHONE), "E-302", "otp_incorrect", PHONE_OTP_WRONG)
+    assert_phone_error(*verify(client, "000001", **PHONE), "E-302", "otp_incorrect", PHONE_OTP_WRONG)
+    assert_phone_error(*verify(client, "000002", **PHONE), "E-304", "otp_locked", PHONE_OTP_LOCKED)
+    assert_phone_error(*list_policies(client, **PHONE), "E-304", "otp_locked", PHONE_OTP_LOCKED)
+
+
+def test_phone_send_limit(client, fake_clock):
+    for _ in range(5):
+        list_policies(client, **PHONE)
+        fake_clock.advance(301)
+    assert_phone_error(
+        *list_policies(client, **PHONE),
+        "E-203",
+        "otp_limit",
+        "You've reached the limit for verification codes. Please try again later.",
+    )
+
+
+def test_phone_empty_list(client):
+    list_policies(client, phone=PRIYA_PHONE, **PHONE)
+    assert_phone_ok(
+        *verify(client, "123456", phone=PRIYA_PHONE, **PHONE),
+        "no_policies",
+        "You don't have any policies in your eIA yet.",
+    )
+
+
+def test_phone_unavailable(fake_clock):
+    client = TestClient(make_app(CIRL_MODE_SEND_OTP="real"))
+    assert_phone_error(
+        *list_policies(client, **PHONE),
+        "GW-501",
+        "unavailable",
+        "Sorry, this service isn't available right now. " + PHONE_HELP_DESK,
+    )
+
+
+def test_phone_policy_formatting(client, monkeypatch):
+    policies = [
+        {"policy_no": "P1", "policy_name": "", "insurer_name": "Star Health & Allied", "policy_status": "Demat",
+         "sum_assured": "12500000.00", "next_premium_due_date": ""},
+        {"policy_no": "TP 0042", "policy_name": "Term Plan", "insurer_name": "X", "policy_status": "Demat",
+         "sum_assured": "", "next_premium_due_date": "01-02-2027"},
+        {"policy_no": "P3", "policy_name": "Plain", "insurer_name": "Y", "policy_status": "Demat",
+         "sum_assured": "", "next_premium_due_date": ""},
+        {"policy_no": "P4", "policy_name": "Odd Date", "insurer_name": "Z", "policy_status": "Demat",
+         "sum_assured": "101", "next_premium_due_date": "2027/03/22"},
+    ]
+    monkeypatch.setitem(cirl_client.MOCK_POLICIES, "1921008101111", policies)
+    list_policies(client, **PHONE)
+    _, payload = verify(client, "123456", **PHONE)
+    assert payload["message_for_customer"] == (
+        "Here are the policies in your eIA. "
+        "Your Star Health and Allied policy ending in P 1 has a sum assured of one crore twenty five lakh rupees. "
+        "Your Term Plan policy ending in 0 0 4 2 has its next premium due on 1st February 2027. "
+        "Your Plain policy ending in P 3 is in your eIA. "
+        "Your Odd Date policy ending in P 4 has a sum assured of one hundred one rupees, "
+        "with the next premium due on 2027 03 22."
+    )
+    assert_spoken(payload["message_for_customer"])
+
+
+@pytest.mark.parametrize(
+    "amount, words",
+    [
+        ("0", "zero rupees"),
+        ("500000", "five lakh rupees"),
+        ("1,250,000", "twelve lakh fifty thousand rupees"),
+        ("10000000", "one crore rupees"),
+        ("1000000000", "one hundred crore rupees"),
+        ("7515", "seven thousand five hundred fifteen rupees"),
+        ("99.50", "ninety nine rupees and fifty paise"),
+        ("n/a", None),
+    ],
+)
+def test_spoken_rupees(amount, words):
+    assert tools._spoken_rupees(amount) == words
+
+
+@pytest.mark.parametrize(
+    "date, spoken",
+    [
+        ("01-01-2027", "1st January 2027"),
+        ("02-03-2027", "2nd March 2027"),
+        ("23-04-2027", "23rd April 2027"),
+        ("11-05-2027", "11th May 2027"),
+        ("12-06-2027", "12th June 2027"),
+        ("13-07-2027", "13th July 2027"),
+        ("31-12-2026", "31st December 2026"),
+    ],
+)
+def test_spoken_date(date, spoken):
+    assert tools._spoken_date(date) == spoken
 
 
 # --- audit -------------------------------------------------------------------------------------------

@@ -90,6 +90,15 @@ python -m pytest
 Headers read on every `tools/call`: `X-Sa-Conversation-Id` (required, the session key), `X-Sa-End-User-Phone`
 (identifies the employee) and `X-Sa-Channel`.
 
+When `X-Sa-Channel` is `phone` (any case), `message_for_customer` is natural spoken text for a voice agent: no
+masked characters, symbols, phone numbers or email addresses. Messages that send the caller to the help desk (not
+registered, unavailable, and after the text of the locked message) say "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. You can find the
+contact details on the CIRL website." The OTP message names only the last 2 digits of the registered
+mobile ("ending in 2 0") and asks the caller to type the code on their keypad. Each policy is one sentence
+("Your LIC Jeevan Anand policy ending in 1 4 7 8 has a sum assured of five lakh rupees, with the next premium due on
+15th January 2027."). Errors are short spoken versions of the text ones. Every other channel gets the text in the
+tables below.
+
 ## Tools
 
 ### `list_policies {}`
