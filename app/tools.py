@@ -5,6 +5,10 @@ looked up in the employee directory to find their eIA number. Policies are
 shown only after the customer proves who they are with an OTP sent by CIRL
 to the mobile and email registered on the eIA.
 
+Phone calls (X-Sa-Channel "phone") never get an OTP: the caller's number
+matching the directory is the identity check, and anything else is
+not_registered.
+
 Every result is {ok, status, message_for_customer, message_for_agent}.
 Business failures are returned with isError=true, plus error_code and
 error_msg. CIRL is reached only through app.cirl_client.
@@ -63,19 +67,8 @@ PHONE_HELP_DESK = (
     "You can find the contact details on the CIRL website."
 )
 PHONE_NOT_REGISTERED = (
-    "We couldn't find an electronic insurance account linked to this phone number. " + PHONE_HELP_DESK
+    "No policies are registered with this number. Please call us from your registered mobile number."
 )
-PHONE_OTP_SENT = (
-    "For your security, I've sent a six digit code by SMS to your registered mobile number{ending}. "
-    "Please type it on your keypad."
-)
-PHONE_OTP_WRONG = "That code is incorrect. Please type it again on your keypad."
-PHONE_OTP_EXPIRED = "That code has expired. Ask me for your policies again and I'll send a new one."
-PHONE_OTP_LOCKED = (
-    "There have been too many incorrect attempts. Please try again after 24 hours. " + PHONE_HELP_DESK
-)
-PHONE_OTP_LIMIT = "You've reached the limit for verification codes. Please try again later."
-PHONE_NO_OTP = "Please ask me for your policies first, and I'll send you a code."
 PHONE_NO_POLICIES = "You don't have any policies in your electronic insurance account yet."
 PHONE_POLICIES_HEADER = "Here are the policies in your electronic insurance account."
 PHONE_UNAVAILABLE = "Sorry, this service isn't available right now. " + PHONE_HELP_DESK
@@ -91,6 +84,8 @@ class ToolContext:
     conversation_id: str
     end_user_phone: str | None = None
     channel: str | None = None
+    # Phone calls only: the caller ID lookup's result ("caller_id_match" or "not_registered") for the audit.
+    phone_lookup: str | None = None
     # Sensitive values that appear in this call's output (e.g. policy numbers in the
     # customer text), mapped to their masked form for the audit.
     audit_redactions: dict[str, str] = field(default_factory=dict)
@@ -167,6 +162,8 @@ def _not_registered(ctx: ToolContext, event: str = "not_registered") -> ToolErro
 def _identify(ctx: ToolContext) -> tuple[Session, Employee]:
     """The session for this conversation, tied to the employee behind the WhatsApp number."""
     employee = ctx.directory.lookup(_caller_phone(ctx))
+    if _on_phone(ctx):
+        ctx.phone_lookup = "caller_id_match" if employee else "not_registered"
     if employee is None:
         raise _not_registered(ctx)
 
@@ -186,12 +183,17 @@ def _locked(session: Session) -> bool:
     return session.otp_locked_until is not None and clock.now() < session.otp_locked_until
 
 
-def _locked_error(ctx: ToolContext) -> ToolError:
+def _otp_verified(session: Session) -> bool:
+    # A conversation verified by caller ID on a phone call still needs an OTP on other channels.
+    return session.identity_verified and session.verification_method == "otp"
+
+
+def _locked_error() -> ToolError:
     return ToolError(
         "E-304",
         "OTP verification locked.",
         status="otp_locked",
-        message_for_customer=_say(ctx, CUSTOMER_OTP_LOCKED, PHONE_OTP_LOCKED),
+        message_for_customer=CUSTOMER_OTP_LOCKED,
         event="otp_locked",
     )
 
@@ -212,17 +214,10 @@ def _spoken_digits(text: str) -> str:
     return " ".join(text)
 
 
-def _otp_sent_result(ctx: ToolContext, session: Session) -> dict:
-    # CIRL's masked mobile (73XXXXXX20) keeps the last 2 digits.
-    last2 = (session.masked_mobile_no or "")[-2:]
-    ending = f" ending in {_spoken_digits(last2)}" if len(last2) == 2 and last2.isdigit() else ""
+def _otp_sent_result(session: Session) -> dict:
     return _result(
         "otp_sent",
-        _say(
-            ctx,
-            CUSTOMER_OTP_SENT.format(masked_mobile=session.masked_mobile_no, masked_email=session.masked_email_id),
-            PHONE_OTP_SENT.format(ending=ending),
-        ),
+        CUSTOMER_OTP_SENT.format(masked_mobile=session.masked_mobile_no, masked_email=session.masked_email_id),
         "A code was sent to the customer's registered mobile and email. Send message_for_customer exactly as "
         "given; when the customer replies with the code, call verify_identity_otp.",
     )
@@ -236,13 +231,13 @@ def _send_otp(ctx: ToolContext, session: Session) -> tuple[dict, str]:
         if code == "E-304":
             session.otp_locked_until = clock.now() + OTP_LOCK_SECONDS
             ctx.store.save(session)
-            raise _locked_error(ctx)
+            raise _locked_error()
         if code == "E-203":
             raise ToolError(
                 "E-203",
                 "Maximum OTP send limit reached.",
                 status="otp_limit",
-                message_for_customer=_say(ctx, CUSTOMER_OTP_LIMIT, PHONE_OTP_LIMIT),
+                message_for_customer=CUSTOMER_OTP_LIMIT,
             )
         if code == "E-102":
             raise _not_registered(ctx, "eia_not_found")
@@ -253,7 +248,7 @@ def _send_otp(ctx: ToolContext, session: Session) -> tuple[dict, str]:
     session.masked_mobile_no = response["masked_mobile_no"]
     session.masked_email_id = response["masked_email_id"]
     ctx.store.save(session)
-    return _otp_sent_result(ctx, session), "otp_sent"
+    return _otp_sent_result(session), "otp_sent"
 
 
 # --- policy list --------------------------------------------------------------------------------
@@ -404,26 +399,39 @@ def _policies_result(ctx: ToolContext, session: Session) -> dict:
 # --- handlers: (ctx, args) -> (result, audit event) --------------------------------------------------
 
 
+def _verify_by_caller_id(ctx: ToolContext) -> tuple[dict, str]:
+    """Phone calls: _identify has matched the caller's number in the directory, so no OTP is sent."""
+    session, _ = _identify(ctx)
+    session.identity_verified = True
+    session.verification_method = "caller_id"
+    ctx.store.save(session)
+    return _policies_result(ctx, session), "caller_id_verified"
+
+
 def list_policies(ctx: ToolContext, args: dict) -> tuple[dict, str]:
+    if _on_phone(ctx):
+        return _verify_by_caller_id(ctx)
     session, _ = _identify(ctx)
     ctx.store.save(session)
-    if session.identity_verified:
+    if _otp_verified(session):
         return _policies_result(ctx, session), "policies_listed"
     if _locked(session):
-        raise _locked_error(ctx)
+        raise _locked_error()
     if session.otp_expires_at is not None and clock.now() <= session.otp_expires_at:
         # A code is still valid: don't send another.
-        return _otp_sent_result(ctx, session), "otp_already_sent"
+        return _otp_sent_result(session), "otp_already_sent"
     return _send_otp(ctx, session)
 
 
 def verify_identity_otp(ctx: ToolContext, args: dict) -> tuple[dict, str]:
+    if _on_phone(ctx):
+        return _verify_by_caller_id(ctx)
     session, _ = _identify(ctx)
     ctx.store.save(session)
-    if session.identity_verified:
+    if _otp_verified(session):
         return _policies_result(ctx, session), "policies_listed"
     if _locked(session):
-        raise _locked_error(ctx)
+        raise _locked_error()
 
     otp_no = args.get("otp_no")
     otp_no = "".join(otp_no.split()) if isinstance(otp_no, str) else ""
@@ -433,14 +441,14 @@ def verify_identity_otp(ctx: ToolContext, args: dict) -> tuple[dict, str]:
             "GW-004",
             "otp_no must be 6 digits.",
             status="otp_incorrect",
-            message_for_customer=_say(ctx, CUSTOMER_OTP_WRONG, PHONE_OTP_WRONG),
+            message_for_customer=CUSTOMER_OTP_WRONG,
         )
     if session.otp_trxn_no is None:
         raise ToolError(
             "GW-006",
             "No OTP has been sent in this conversation.",
             status="no_otp",
-            message_for_customer=_say(ctx, CUSTOMER_NO_OTP, PHONE_NO_OTP),
+            message_for_customer=CUSTOMER_NO_OTP,
         )
 
     response = cirl_client.verify_otp(
@@ -455,7 +463,7 @@ def verify_identity_otp(ctx: ToolContext, args: dict) -> tuple[dict, str]:
                 "E-302",
                 "Invalid OTP.",
                 status="otp_incorrect",
-                message_for_customer=_say(ctx, CUSTOMER_OTP_WRONG, PHONE_OTP_WRONG),
+                message_for_customer=CUSTOMER_OTP_WRONG,
             )
         if code == "E-303":
             session.otp_trxn_no = session.otp_expires_at = None  # the next list_policies sends a new code
@@ -464,13 +472,13 @@ def verify_identity_otp(ctx: ToolContext, args: dict) -> tuple[dict, str]:
                 "E-303",
                 "OTP has expired.",
                 status="otp_expired",
-                message_for_customer=_say(ctx, CUSTOMER_OTP_EXPIRED, PHONE_OTP_EXPIRED),
+                message_for_customer=CUSTOMER_OTP_EXPIRED,
             )
         if code == "E-304":
             session.otp_trxn_no = session.otp_expires_at = None
             session.otp_locked_until = clock.now() + OTP_LOCK_SECONDS
             ctx.store.save(session)
-            raise _locked_error(ctx)
+            raise _locked_error()
         raise _unavailable(ctx, code, response.get("error_msg"))
 
     session.identity_verified = True

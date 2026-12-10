@@ -29,6 +29,7 @@ class Session:
     masked_email_id: str | None = None
     otp_locked_until: float | None = None
     identity_verified: bool = False
+    verification_method: str | None = None  # "otp", or "caller_id" on phone calls
 
 
 class SessionStore(ABC):
