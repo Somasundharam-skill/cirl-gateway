@@ -58,14 +58,14 @@ python -m pytest
 
 | Phone | eIA | Name | Mock data |
 |---|---|---|---|
-| `+917373345820` | `1921008101111` | Ramesh | two policies: one Demat, one In Process |
+| `+917373345820` | `1921008101111` | Ramesh | three policies: life, health, motor (all Demat) |
 | `+919876545820` | `1921008102222` | Priya | no policies |
-| `+919740800311` | `1921008103333` | Gurdeep | two policies, both Demat |
-| `+919886909987` | `1921008104444` | Vishwa Kiran | two policies: one Demat, one In Process |
-| `+919825290848` | `1921008105555` | Nirav | one policy, Demat |
-| `+919653196151` | `1921008106666` | Vinay | three policies, all Demat |
-| `+919902344892` | `1921008107777` | Ibrahim Khaleel | two policies: one Demat, one In Process |
-| `+918822441744` | `1921008108888` | Praneet Gogoi | one policy, Demat |
+| `+919740800311` | `1921008103333` | Gurdeep | three policies: life, health, motor (all Demat) |
+| `+919886909987` | `1921008104444` | Vishwa Kiran | three policies: life, health, motor (all Demat) |
+| `+919825290848` | `1921008105555` | Nirav | three policies: life, health, motor (all Demat) |
+| `+919653196151` | `1921008106666` | Vinay | three policies: life, health, motor (all Demat) |
+| `+919902344892` | `1921008107777` | Ibrahim Khaleel | three policies: life, health, motor (all Demat) |
+| `+918822441744` | `1921008108888` | Praneet Gogoi | three policies: life, health, motor (all Demat) |
 
 ## Endpoints
 
@@ -90,15 +90,26 @@ python -m pytest
 Headers read on every `tools/call`: `X-Sa-Conversation-Id` (required, the session key), `X-Sa-End-User-Phone`
 (identifies the employee) and `X-Sa-Channel`.
 
-When `X-Sa-Channel` is `phone` (any case), `message_for_customer` is natural spoken text for a voice agent: no
-masked characters, symbols, digit-word hyphens ("six digit code", not "6-digit code"), phone numbers or email
-addresses, and "eIA" is said as "electronic insurance account". Messages that send the caller to the help desk (not
-registered, unavailable, and after the text of the locked message) say "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. You can find the
-contact details on the CIRL website." The OTP message names only the last 2 digits of the registered
-mobile ("ending in 2 0") and asks the caller to type the code on their keypad. Each policy is one sentence
+### Phone calls
+
+When `X-Sa-Channel` is `phone` (any case), **no OTP is ever sent**. The caller's number (`X-Sa-End-User-Phone`,
+normalised to `+91XXXXXXXXXX`) is the identity check:
+
+| Situation | `status` | `message_for_customer` |
+|---|---|---|
+| Number is in the employee directory: the session is marked verified with method `caller_id` | `policies` / `no_policies` | the spoken policy list |
+| Number is not in the directory (`GW-040`, isError) | `not_registered` | No policies are registered with this number. Please call us from your registered mobile number. |
+
+`list_policies` and `verify_identity_otp` behave the same on a call. Each call writes a `phone_lookup` audit entry
+with the masked number (`+91XXXXXX5820`) and the result (`caller_id_match` or `not_registered`), followed by the
+tool's own entry (`caller_id_verified` or `not_registered`). A conversation verified by caller ID still needs an
+OTP on WhatsApp or any other channel.
+
+Phone messages are natural spoken text for a voice agent: no masked characters, symbols, digit-word hyphens,
+phone numbers or email addresses, and "eIA" is said as "electronic insurance account". Each policy is one sentence
 ("Your LIC Jeevan Anand policy ending in 1 4 7 8 has a sum assured of five lakh rupees, with the next premium due on
-15th January 2027."). Errors are short spoken versions of the text ones. Every other channel gets the text in the
-tables below.
+15th January 2027."). Unavailable says "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. You can
+find the contact details on the CIRL website." Every other channel uses the OTP flow and the text in the tables below.
 
 ## Tools
 
@@ -142,13 +153,16 @@ Status: Demat
 Sum Assured: Rs 5,00,000
 Next Premium Due: 15-01-2027
 
-Policy No: 2310987654
-Status: In Process
+*Star Health Family Health Optima*
+Policy No: 41203398
+Status: Demat
+Sum Assured: Rs 5,00,000
+Next Premium Due: 08-04-2027
 ```
 
 - The bold line is the policy name, or the insurer name if the policy name is empty.
 - Sum assured (in Indian digit grouping) and next premium due date are shown only when present.
-- *In Process* policies show only the policy number and status.
+- If CIRL returns an *In Process* policy, it shows only the policy number and status (the mock data has none).
 
 ## CIRL client (mock)
 

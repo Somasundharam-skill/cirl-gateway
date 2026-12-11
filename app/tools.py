@@ -362,7 +362,12 @@ def _speak_policy(policy: dict) -> str:
         return f"Your policy{ending} is in process."
 
     name = _spoken_name(policy.get(POLICY_NAME) or "") or _spoken_name(policy.get(INSURER_NAME) or "")
-    subject = f"Your {name} policy{ending}" if name else f"Your policy{ending}"
+    if not name:
+        subject = f"Your policy{ending}"
+    elif name.lower().endswith(" policy"):  # "Private Car Package Policy", not "... Policy policy"
+        subject = f"Your {name}{ending}"
+    else:
+        subject = f"Your {name} policy{ending}"
     sum_assured = _spoken_rupees(policy.get(SUM_ASSURED) or "")
     due = str(policy.get(NEXT_PREMIUM_DUE_DATE) or "").strip()
     due = _spoken_date(due) if due else ""
@@ -482,6 +487,7 @@ def verify_identity_otp(ctx: ToolContext, args: dict) -> tuple[dict, str]:
         raise _unavailable(ctx, code, response.get("error_msg"))
 
     session.identity_verified = True
+    session.verification_method = "otp"
     session.otp_trxn_no = session.otp_expires_at = None
     ctx.store.save(session)
     return _policies_result(ctx, session), "identity_verified"
@@ -510,7 +516,9 @@ TOOLS: dict[str, Tool] = {
             "Shows the customer the insurance policies in their eIA. Call this when the customer asks about "
             "their policies. The customer is identified by their WhatsApp number. If they haven't verified "
             "their identity in this conversation yet, a code is sent to their registered mobile and email "
-            "instead (status otp_sent). Send message_for_customer to the customer exactly as given.",
+            "instead (status otp_sent). On phone calls no code is ever sent: if the caller's number is "
+            "registered the policies are returned straight away, otherwise status is not_registered. "
+            "Send message_for_customer to the customer exactly as given.",
             _schema(),
             list_policies,
         ),
@@ -518,7 +526,8 @@ TOOLS: dict[str, Tool] = {
             "verify_identity_otp",
             "Checks the code the customer received after list_policies, and on success returns their policy "
             "list straight away. Call this when the customer replies with the code. Locks for 24 hours after "
-            "3 wrong codes. Send message_for_customer to the customer exactly as given.",
+            "3 wrong codes. Not needed on phone calls, where list_policies checks the caller's number instead. "
+            "Send message_for_customer to the customer exactly as given.",
             _schema(
                 {"otp_no": {"type": "string", "description": "The 6-digit code the customer typed."}}, ["otp_no"]
             ),
@@ -554,6 +563,17 @@ def call_tool(tool: Tool, args: dict, ctx: ToolContext, audit: AuditLog) -> dict
         event, is_error, error_code = "tool_failed", True, "GW-501"
         logger.warning("Real CIRL mode is enabled for %s but not implemented", tool.name)
 
+    if ctx.phone_lookup:
+        # The "phone" key is masked by the audit (+91XXXXXX5820).
+        audit.record(
+            conversation_id=ctx.conversation_id,
+            tool=tool.name,
+            tool_input={"phone": _caller_phone(ctx) or (ctx.end_user_phone or "").strip()},
+            tool_output={"result": ctx.phone_lookup},
+            ok=ctx.phone_lookup == "caller_id_match",
+            error_code=None if ctx.phone_lookup == "caller_id_match" else "GW-040",
+            event="phone_lookup",
+        )
     audit.record(
         conversation_id=ctx.conversation_id,
         tool=tool.name,

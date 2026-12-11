@@ -10,7 +10,7 @@ param(
     [string]$BaseUrl = "http://localhost:8000",
     [string]$ApiKey = $env:GATEWAY_API_KEY,
     [string]$ConversationId = ("ps-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8)),
-    [string]$Phone = "+917373345820"   # Ramesh: two policies. +919876545820 (Priya) has none.
+    [string]$Phone = "+917373345820"   # Ramesh: three policies. +919876545820 (Priya) has none.
 )
 
 $ErrorActionPreference = "Stop"

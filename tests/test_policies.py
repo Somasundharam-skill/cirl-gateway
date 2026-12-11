@@ -33,8 +33,16 @@ RAMESH_POLICIES = (
     "Status: Demat\n"
     "Sum Assured: Rs 5,00,000\n"
     "Next Premium Due: 15-01-2027\n\n"
-    "Policy No: 2310987654\n"
-    "Status: In Process"
+    "*Star Health Family Health Optima*\n"
+    "Policy No: 41203398\n"
+    "Status: Demat\n"
+    "Sum Assured: Rs 5,00,000\n"
+    "Next Premium Due: 08-04-2027\n\n"
+    "*ICICI Lombard Private Car Package Policy*\n"
+    "Policy No: 3001557284\n"
+    "Status: Demat\n"
+    "Sum Assured: Rs 6,50,000\n"
+    "Next Premium Due: 19-09-2027"
 )
 RESULT_KEYS = {"ok", "status", "message_for_customer", "message_for_agent"}
 ERROR_KEYS = RESULT_KEYS | {"error_code", "error_msg"}
@@ -315,22 +323,22 @@ def test_old_flags_and_tools_are_gone(client):
 # --- phone channel -----------------------------------------------------------------------------------
 
 PHONE = {"X-Sa-Channel": "phone"}
-PHONE_OTP_SENT_RAMESH = (
-    "For your security, I've sent a six digit code by SMS to your registered mobile number ending in 2 0. "
-    "Please type it on your keypad."
-)
 PHONE_RAMESH_POLICIES = (
     "Here are the policies in your electronic insurance account. "
     "Your LIC Jeevan Anand policy ending in 1 4 7 8 has a sum assured of five lakh rupees, "
     "with the next premium due on 15th January 2027. "
-    "Your policy ending in 7 6 5 4 is in process."
+    "Your Star Health Family Health Optima policy ending in 3 3 9 8 has a sum assured of five lakh rupees, "
+    "with the next premium due on 8th April 2027. "
+    "Your ICICI Lombard Private Car Package Policy ending in 7 2 8 4 has a sum assured of "
+    "six lakh fifty thousand rupees, with the next premium due on 19th September 2027."
 )
-PHONE_OTP_WRONG = "That code is incorrect. Please type it again on your keypad."
+PHONE_NOT_REGISTERED = (
+    "No policies are registered with this number. Please call us from your registered mobile number."
+)
 PHONE_HELP_DESK = (
     "Please contact the CIRL help desk, Monday to Friday, 9 AM to 5 PM. "
     "You can find the contact details on the CIRL website."
 )
-PHONE_OTP_LOCKED = "There have been too many incorrect attempts. Please try again after 24 hours. " + PHONE_HELP_DESK
 
 # A phone number: 10 or more digits, with at most one space or hyphen between them.
 _PHONE_NUMBER = re.compile(r"\+?\d(?:[\s-]?\d){9,}")
@@ -360,6 +368,16 @@ def assert_phone_error(result, payload, code, status, message):
     assert_spoken(payload["message_for_customer"])
 
 
+@pytest.fixture
+def otp_calls(monkeypatch):
+    """Every CIRL sendOtp / verifyOtp call, by name."""
+    calls = []
+    real_send, real_verify = cirl_client.send_otp, cirl_client.verify_otp
+    monkeypatch.setattr(cirl_client, "send_otp", lambda *a, **kw: calls.append("send") or real_send(*a, **kw))
+    monkeypatch.setattr(cirl_client, "verify_otp", lambda *a, **kw: calls.append("verify") or real_verify(*a, **kw))
+    return calls
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -380,28 +398,52 @@ def test_assert_spoken_catches_unspeakable_text(text):
         assert_spoken(text)
 
 
-def test_phone_help_desk_text_has_no_contact_details():
+def test_phone_texts_are_speakable():
     assert tools.PHONE_HELP_DESK == PHONE_HELP_DESK
     for name in dir(tools):
         if name.startswith("PHONE_"):
-            assert_spoken(getattr(tools, name).format(ending=" ending in 2 0"))
+            assert_spoken(getattr(tools, name))
 
 
-def test_phone_otp_sent_and_policies(client):
-    result, payload = list_policies(client, **PHONE)
-    assert_phone_ok(result, payload, "otp_sent", PHONE_OTP_SENT_RAMESH)
-    assert "email" not in payload["message_for_customer"]
-    # Asking again while the code is valid gives the same spoken text.
-    assert_phone_ok(*list_policies(client, **PHONE), "otp_sent", PHONE_OTP_SENT_RAMESH)
-
-    result, payload = verify(client, "123456", **PHONE)
-    assert_phone_ok(result, payload, "policies", PHONE_RAMESH_POLICIES)
+def test_registered_caller_gets_policies_without_otp(client, app, otp_calls):
     assert_phone_ok(*list_policies(client, **PHONE), "policies", PHONE_RAMESH_POLICIES)
+    s = session(app)
+    assert s.identity_verified is True and s.verification_method == "caller_id" and s.otp_trxn_no is None
+    # verify_identity_otp on a call is the same caller ID check: no code is checked.
+    assert_phone_ok(*verify(client, "000000", **PHONE), "policies", PHONE_RAMESH_POLICIES)
+    assert otp_calls == []
+
+    entries = audit_entries(client)
+    assert [e["event"] for e in entries] == ["phone_lookup", "caller_id_verified"] * 2
+    lookup = entries[0]
+    assert lookup["input"] == {"phone": "+91XXXXXX5820"} and lookup["output"] == {"result": "caller_id_match"}
+    assert lookup["ok"] is True and lookup["error_code"] is None
+    assert "7373345820" not in json.dumps(entries)
+
+
+@pytest.mark.parametrize("phone", [UNKNOWN_PHONE, "12345", "", None])
+def test_unregistered_caller_is_not_registered(client, otp_calls, phone):
+    for result, payload in (list_policies(client, phone=phone, **PHONE), verify(client, "123456", phone=phone, **PHONE)):
+        assert_phone_error(result, payload, "GW-040", "not_registered", PHONE_NOT_REGISTERED)
+        assert not re.search(r"\d", payload["message_for_customer"])
+    assert otp_calls == []
+
+    entries = audit_entries(client)
+    assert [e["event"] for e in entries] == ["phone_lookup", "not_registered"] * 2
+    assert entries[0]["output"] == {"result": "not_registered"}
+    assert entries[0]["ok"] is False and entries[0]["error_code"] == "GW-040"
+    assert "9000000001" not in json.dumps(entries)
+
+
+def test_unregistered_caller_audit_masks_phone(client):
+    list_policies(client, phone=UNKNOWN_PHONE, **PHONE)
+    assert audit_entries(client)[0]["input"] == {"phone": "+91XXXXXX0001"}
 
 
 @pytest.mark.parametrize("channel", ["phone", "Phone", " PHONE "])
-def test_phone_channel_is_case_insensitive(client, channel):
-    assert_phone_ok(*list_policies(client, **{"X-Sa-Channel": channel}), "otp_sent", PHONE_OTP_SENT_RAMESH)
+def test_phone_channel_is_case_insensitive(client, otp_calls, channel):
+    assert_phone_ok(*list_policies(client, **{"X-Sa-Channel": channel}), "policies", PHONE_RAMESH_POLICIES)
+    assert otp_calls == []
 
 
 @pytest.mark.parametrize("channel", ["whatsapp", "web", ""])
@@ -411,58 +453,28 @@ def test_other_channels_keep_text(client, channel):
     assert_ok(*verify(client, "123456", **extra), "policies", RAMESH_POLICIES)
 
 
-def test_phone_errors(client, fake_clock):
-    assert_phone_error(
-        *list_policies(client, phone=UNKNOWN_PHONE, **PHONE),
-        "GW-040",
-        "not_registered",
-        "We couldn't find an electronic insurance account linked to this phone number. " + PHONE_HELP_DESK,
-    )
-    assert_phone_error(
-        *verify(client, "123456", **PHONE),
-        "GW-006",
-        "no_otp",
-        "Please ask me for your policies first, and I'll send you a code.",
-    )
+def test_whatsapp_always_uses_otp(client, app, otp_calls):
+    # A conversation verified by caller ID on a call still needs a code on WhatsApp.
     list_policies(client, **PHONE)
-    assert_phone_error(*verify(client, "12", **PHONE), "GW-004", "otp_incorrect", PHONE_OTP_WRONG)
-    fake_clock.advance(301)
-    assert_phone_error(
-        *verify(client, "123456", **PHONE),
-        "E-303",
-        "otp_expired",
-        "That code has expired. Ask me for your policies again and I'll send a new one.",
-    )
-    list_policies(client, **PHONE)
-    assert_phone_error(*verify(client, "000000", **PHONE), "E-302", "otp_incorrect", PHONE_OTP_WRONG)
-    assert_phone_error(*verify(client, "000001", **PHONE), "E-302", "otp_incorrect", PHONE_OTP_WRONG)
-    assert_phone_error(*verify(client, "000002", **PHONE), "E-304", "otp_locked", PHONE_OTP_LOCKED)
-    assert_phone_error(*list_policies(client, **PHONE), "E-304", "otp_locked", PHONE_OTP_LOCKED)
+    assert_ok(*list_policies(client), "otp_sent", OTP_SENT_RAMESH)
+    assert otp_calls == ["send"]
+    assert_ok(*verify(client, "123456"), "policies", RAMESH_POLICIES)
+    assert session(app).verification_method == "otp"
+    # A fresh WhatsApp conversation also starts with a code.
+    assert_ok(*list_policies(client, conversation_id="conv-test-2"), "otp_sent", OTP_SENT_RAMESH)
 
 
-def test_phone_send_limit(client, fake_clock):
-    for _ in range(5):
-        list_policies(client, **PHONE)
-        fake_clock.advance(301)
-    assert_phone_error(
-        *list_policies(client, **PHONE),
-        "E-203",
-        "otp_limit",
-        "You've reached the limit for verification codes. Please try again later.",
-    )
-
-
-def test_phone_empty_list(client):
-    list_policies(client, phone=PRIYA_PHONE, **PHONE)
+def test_phone_empty_list(client, otp_calls):
     assert_phone_ok(
-        *verify(client, "123456", phone=PRIYA_PHONE, **PHONE),
+        *list_policies(client, phone=PRIYA_PHONE, **PHONE),
         "no_policies",
         "You don't have any policies in your electronic insurance account yet.",
     )
+    assert otp_calls == []
 
 
 def test_phone_unavailable(fake_clock):
-    client = TestClient(make_app(CIRL_MODE_SEND_OTP="real"))
+    client = TestClient(make_app(CIRL_MODE_GET_LIST_OF_POLICY="real"))
     assert_phone_error(
         *list_policies(client, **PHONE),
         "GW-501",
@@ -481,17 +493,22 @@ def test_phone_policy_formatting(client, monkeypatch):
          "sum_assured": "", "next_premium_due_date": ""},
         {"policy_no": "P4", "policy_name": "Odd Date", "insurer_name": "Z", "policy_status": "Demat",
          "sum_assured": "101", "next_premium_due_date": "2027/03/22"},
+        {"policy_no": "2310987654", "policy_name": "Hidden", "insurer_name": "W", "policy_status": "In Process",
+         "sum_assured": "100000", "next_premium_due_date": "01-01-2027"},
+        {"policy_no": "M5", "policy_name": "Two Wheeler package policy", "insurer_name": "V",
+         "policy_status": "Demat", "sum_assured": "95000", "next_premium_due_date": ""},
     ]
     monkeypatch.setitem(cirl_client.MOCK_POLICIES, "1921008101111", policies)
-    list_policies(client, **PHONE)
-    _, payload = verify(client, "123456", **PHONE)
+    _, payload = list_policies(client, **PHONE)
     assert payload["message_for_customer"] == (
         "Here are the policies in your electronic insurance account. "
         "Your Star Health and Allied policy ending in P 1 has a sum assured of one crore twenty five lakh rupees. "
         "Your Term Plan policy ending in 0 0 4 2 has its next premium due on 1st February 2027. "
         "Your Plain policy ending in P 3 is in your electronic insurance account. "
         "Your Odd Date policy ending in P 4 has a sum assured of one hundred one rupees, "
-        "with the next premium due on 2027 03 22."
+        "with the next premium due on 2027 03 22. "
+        "Your policy ending in 7 6 5 4 is in process. "
+        "Your Two Wheeler package policy ending in M 5 has a sum assured of ninety five thousand rupees."
     )
     assert_spoken(payload["message_for_customer"])
 
@@ -541,10 +558,10 @@ def test_audit_is_masked(client, captured_logs):
     entries = audit_entries(client)
     assert entries[1]["input"] == {"otp_no": "******"}
     listed = entries[2]["output"]["message_for_customer"]
-    assert "Policy No: XXXX1478" in listed and "Policy No: XXXXXX7654" in listed
+    assert "Policy No: XXXX1478" in listed
 
     text = json.dumps(entries) + "\n".join(captured_logs)
-    for secret in ("123456", "000000", "36521478", "2310987654", "1921008101111", "7373345820",
+    for secret in ("123456", "000000", "36521478", "41203398", "3001557284", "1921008101111", "7373345820",
                    "somasundharam@example.com", "Ramesh"):
         assert secret not in text, secret
     # The customer still gets the full numbers.

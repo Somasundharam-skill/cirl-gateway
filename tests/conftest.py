@@ -10,7 +10,7 @@ from app.main import create_app
 
 API_KEY = "test-key"
 CONVERSATION_ID = "conv-test-1"
-RAMESH_PHONE = "+91 73733 45820"  # two policies (data/employees.csv)
+RAMESH_PHONE = "+91 73733 45820"  # three policies: life, health, motor (data/employees.csv)
 PRIYA_PHONE = "+91 98765 45820"  # no policies
 UNKNOWN_PHONE = "+91 90000 00001"
 
